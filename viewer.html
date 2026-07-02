@@ -1,0 +1,596 @@
+<!DOCTYPE html>
+<html lang="zh-TW">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Session Viewer</title>
+<style>
+:root {
+  --color-human-input: #3b82f6;
+  --color-tool-result: #f59e0b;
+  --color-assistant:   #22c55e;
+  --color-tool-ask:    #a855f7;
+  --bg-page:     #f3f4f6;
+  --bg-card:     #ffffff;
+  --bg-subblock: #f9fafb;
+  --text-main:   #111827;
+  --text-muted:  #6b7280;
+  --border:      #e5e7eb;
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    --bg-page:     #0f172a;
+    --bg-card:     #1e293b;
+    --bg-subblock: #111827;
+    --text-main:   #f1f5f9;
+    --text-muted:  #94a3b8;
+    --border:      #334155;
+  }
+}
+* { box-sizing: border-box; margin: 0; padding: 0; }
+body { background: var(--bg-page); color: var(--text-main);
+       font-family: system-ui, sans-serif; padding: 24px; }
+.timeline { max-width: 860px; margin: 0 auto; display: flex;
+            flex-direction: column; gap: 12px; }
+.exchange-card { background: var(--bg-card); border: 1px solid var(--border);
+                 border-radius: 12px; overflow: hidden; }
+.exchange-header { padding: 10px 16px; font-weight: 600; font-size: 0.85rem;
+                   color: var(--text-muted); border-bottom: 1px solid var(--border); }
+.subblock { border-left: 3px solid; padding: 10px 14px;
+            background: var(--bg-subblock); margin: 8px; border-radius: 6px; }
+.subblock-title { font-size: 0.75rem; font-weight: 700; text-transform: uppercase;
+                  letter-spacing: 0.05em; margin-bottom: 6px; }
+.subblock.human   { border-color: var(--color-human-input); }
+.subblock.result  { border-color: var(--color-tool-result); }
+.subblock.asst    { border-color: var(--color-assistant); }
+.subblock.ask     { border-color: var(--color-tool-ask); }
+.subblock.human   .subblock-title { color: var(--color-human-input); }
+.subblock.result  .subblock-title { color: var(--color-tool-result); }
+.subblock.asst    .subblock-title { color: var(--color-assistant); }
+.subblock.ask     .subblock-title { color: var(--color-tool-ask); }
+.tool-card { background: var(--bg-card); border: 1px solid var(--border);
+             border-radius: 10px; overflow: hidden;
+             border-left: 4px solid var(--border); margin-left: 24px; }
+.tool-card.success { border-left-color: #22c55e; }
+.tool-card.error   { border-left-color: #ef4444; }
+.tool-header { padding: 8px 14px; display: flex; align-items: center;
+               gap: 8px; font-size: 0.85rem; font-weight: 600; }
+.tool-name { flex: 1; }
+.badge { font-size: 0.75rem; }
+.duration { color: var(--text-muted); font-size: 0.75rem; }
+details { margin: 6px 10px 6px; }
+summary { cursor: pointer; font-size: 0.8rem; color: var(--text-muted);
+          padding: 4px 0; user-select: none; }
+summary:hover { color: var(--text-main); }
+pre { background: var(--bg-subblock); border: 1px solid var(--border);
+      border-radius: 6px; padding: 10px; font-size: 0.75rem;
+      overflow-x: auto; white-space: pre-wrap; word-break: break-all;
+      margin-top: 6px; max-height: 400px; overflow-y: auto; }
+.output-text { font-size: 0.875rem; line-height: 1.6; white-space: pre-wrap; }
+.meta { font-size: 0.75rem; color: var(--text-muted); margin-top: 4px; }
+.tool-list { list-style: none; font-size: 0.8rem; }
+.tool-list li { margin: 6px 10px; padding: 4px 0; }
+.tool-list li::before { content: "→ "; color: var(--color-tool-ask); }
+.hint { color: var(--text-muted); padding: 24px; font-size: 0.9rem; }
+.hint .path { color: var(--color-human-input); font-family: monospace; }
+/* Nav / session picker */
+#nav { max-width: 860px; margin: 0 auto 10px; display: flex; gap: 8px; }
+#conv-select  { flex: 1; min-width: 0; }
+#session-select { flex: 0 0 234px; }
+#nav select { padding: 8px 12px; border-radius: 8px;
+              border: 1px solid var(--border); background: var(--bg-card);
+              color: var(--text-main); font-size: 0.875rem; cursor: pointer;
+              appearance: auto; width: 100%; }
+#nav select:focus { outline: 2px solid var(--color-human-input); outline-offset: 2px; }
+#nav select:disabled { opacity: 0.45; cursor: not-allowed; }
+/* Summary table */
+#summary { max-width: 860px; margin: 0 auto 12px; }
+.summary-table { width: 100%; border-collapse: collapse; font-size: 0.78rem;
+                 background: var(--bg-card); border: 1px solid var(--border);
+                 border-radius: 8px; overflow: hidden; }
+.summary-table td { padding: 5px 14px; border-bottom: 1px solid var(--border); }
+.summary-table tr:last-child td { border-bottom: none; }
+.summary-label { color: var(--text-muted); white-space: nowrap; width: 110px; }
+.summary-value { font-family: monospace; color: var(--text-main); }
+.tool-id { font-size: 0.7rem; color: var(--text-muted); font-family: monospace;
+           margin-left: 6px; opacity: 0.7; cursor: pointer; }
+.tool-id:hover { color: var(--text-main); opacity: 1; text-decoration: underline; }
+/* Focus / dim — timeline level */
+.timeline.has-focus > * { opacity: 0.15; transition: opacity 0.2s; pointer-events: none; }
+.timeline.has-focus > *.focused { opacity: 1; pointer-events: auto; }
+/* Exchange two-column layout */
+.exchange-inner { display: flex; }
+.exchange-main { flex: 1; min-width: 0; }
+.exchange-tokens { width: 22.5%; flex-shrink: 0; border-left: 1px solid var(--border);
+                   padding: 8px 12px; display: flex; flex-direction: column; gap: 2px; }
+.token-row { display: flex; justify-content: space-between; align-items: baseline;
+             font-size: 0.7rem; padding: 1px 0; }
+.token-label { color: var(--text-muted); }
+.token-value { font-family: monospace; color: var(--text-main); text-align: right; }
+.token-divider { border: none; border-top: 1px solid var(--border); margin: 4px 0; }
+/* Focus / dim — intra-exchange level */
+.exchange-card.has-item-focus .subblock { opacity: 0.15; transition: opacity 0.2s; }
+.exchange-card.has-item-focus .subblock.has-match { opacity: 1; }
+.exchange-card.has-item-focus .subblock.has-match > details:not(.item-match),
+.exchange-card.has-item-focus .subblock.has-match ul > li:not(.item-match) { opacity: 0.15; }
+</style>
+</head>
+<body>
+<div id="nav" style="display:none">
+  <select id="conv-select">
+    <option value="">— 選擇 Conversation —</option>
+  </select>
+  <select id="session-select" disabled>
+    <option value="">— 選擇時間點 —</option>
+  </select>
+</div>
+<div id="summary"></div>
+<div class="timeline" id="timeline"></div>
+<script>
+
+function formatDuration(start, end) {
+  if (!start || !end) return '';
+  return (end - start) + 'ms';
+}
+function formatTs(ts) {
+  if (!ts) return '';
+  return new Date(ts).toLocaleString();
+}
+function prettyJson(str) {
+  try { return JSON.stringify(JSON.parse(str), null, 2); }
+  catch (e) { return str; }
+}
+let _data = null;
+let _priceData = null;
+let _creditPrice = null;
+function getToolUse(id) { return (_data && _data.tool_uses || {})[id] || null; }
+function calcCost(tu, modelId) {
+  if (!_priceData || !tu || !modelId) return null;
+  const rates = _priceData[modelId];
+  if (!rates) return null;
+  let total = 0;
+  for (const key of Object.keys(rates)) {
+    if (tu[key] != null && rates[key] != null) total += tu[key] * rates[key];
+  }
+  return total;
+}
+function calcCreditCost(tu) {
+  if (_creditPrice == null || !tu || tu.credits_consumed == null) return null;
+  return tu.credits_consumed * _creditPrice;
+}
+function fmtCost(val) {
+  if (val == null) return '<span style="color:var(--text-muted)">—</span>';
+  return '$' + val.toPrecision(4);
+}
+function escHtml(s) {
+  return String(s).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;');
+}
+function renderToolUseCard(id) {
+  const tu = getToolUse(id);
+  if (!tu) return '';
+  const ok = !tu.is_error;
+  const dur = formatDuration(tu.start_timestamp, tu.complete_timestamp);
+  const startStr = tu.start_timestamp ? formatTs(tu.start_timestamp) : '';
+  const endStr   = tu.complete_timestamp ? formatTs(tu.complete_timestamp) : '';
+  const timeStr  = startStr ? `${startStr} → ${endStr}` : '';
+  return `
+<div class="tool-card ${ok ? 'success' : 'error'}" data-tool-id="${escHtml(id)}">
+  <div class="tool-header">
+    <span class="tool-name">🔧 ${escHtml(tu.tool_name)}</span>
+    <span class="badge">${ok ? '✅' : '❌'}</span>
+    <span class="duration">${dur}</span>
+    <span class="tool-id" data-tool-id="${escHtml(id)}">${escHtml(id)}</span>
+  </div>
+  ${timeStr ? `<div style="font-size:0.7rem;color:var(--text-muted);padding:2px 14px 4px">${escHtml(timeStr)}</div>` : ''}
+  <details>
+    <summary>Input</summary>
+    <pre>${escHtml(prettyJson(tu.input_json))}</pre>
+  </details>
+  <details>
+    <summary>Result</summary>
+    <pre>${escHtml(tu.result_text || '')}</pre>
+  </details>
+</div>`;
+}
+function renderSubblock(cls, title, content) {
+  return `<div class="subblock ${cls}">
+    <div class="subblock-title">${title}</div>${content}</div>`;
+}
+function renderHumanInput(hi, tu, modelId) {
+  if (!hi) return '';
+  const tokens = tu && tu.current_message_tokens != null ? tu.current_message_tokens : hi.current_message_tokens;
+  const tokenLabel = tokens != null
+    ? ' <span style="font-weight:400;opacity:0.7">(' + Number(tokens).toLocaleString() + ' tokens)</span>' : '';
+  return renderSubblock('human', '🟦 Human Input' + tokenLabel,
+    `<div class="output-text">${escHtml(hi.origin_input)}</div>`);
+}
+function renderToolResults(ids, tu) {
+  if (!ids || !ids.length) return '';
+  const resultTokens = tu && tu.tool_result_tokens != null
+    ? ' <span style="font-weight:400;opacity:0.7">(' + tu.tool_result_tokens.toLocaleString() + ' tokens)</span>' : '';
+  const items = ids.map(id => {
+    const t = getToolUse(id);
+    if (!t) return '';
+    const ok = !t.is_error;
+    return `<details data-tool-id="${escHtml(id)}">
+      <summary>${ok ? '✅' : '❌'} ${escHtml(t.tool_name)} <span class="tool-id" data-tool-id="${escHtml(id)}">${escHtml(id)}</span></summary>
+      <pre>${escHtml(t.result_text || '')}</pre>
+    </details>`;
+  }).join('');
+  return renderSubblock('result', '🟨 Tool Results' + resultTokens, items);
+}
+function renderTokenPanel(tu, modelId) {
+  if (!tu) return '';
+  const modelRow = modelId
+    ? `<div style="margin-bottom:8px;padding-bottom:6px;border-bottom:1px solid var(--border)">
+        <div class="token-label" style="margin-bottom:2px">Model</div>
+        <div style="font-size:0.65rem;font-family:monospace;word-break:break-all;color:var(--text-main)">${escHtml(modelId)}</div>
+       </div>` : '';
+  const fields = [
+    ['Request',         tu.input_tokens],
+    ['Response',        tu.output_tokens],
+    ['Cached Input',    tu.cache_read_input_tokens],
+    ['Non-cached Input', tu.cache_creation_input_tokens],
+    ['Chat History',    tu.chat_history_tokens],
+    ['Credits',         tu.credits_consumed],
+  ];
+  const rows = fields.map(([label, val]) => {
+    if (val == null) return '';
+    return `<div class="token-row">
+      <span class="token-label">${label}</span>
+      <span class="token-value">${Number(val).toLocaleString()}</span>
+    </div>`;
+  }).join('');
+  const costRow = `<hr class="token-divider">
+  <div class="token-row">
+    <span class="token-label">Cost (model)</span>
+    <span class="token-value">${fmtCost(calcCost(tu, modelId))}</span>
+  </div>
+  <div class="token-row">
+    <span class="token-label">Cost (credit)</span>
+    <span class="token-value">${fmtCost(calcCreditCost(tu))}</span>
+  </div>`;
+  return `<div class="exchange-tokens">${modelRow}${rows}${costRow}</div>`;
+}
+function renderSummaryTable(exchanges) {
+  const fields = [
+    ['Max Context', 'max_context_tokens'],
+    ['Max Output',  'max_output_tokens'],
+    ['Tool Defs',   'tool_definitions_tokens'],
+    ['System',      'system_prompt_tokens'],
+  ];
+  const rows = fields.map(([label, key]) => {
+    const vals = exchanges.map(ex => ex.token_usage && ex.token_usage[key] != null
+      ? ex.token_usage[key] : null).filter(v => v != null);
+    if (!vals.length) return '';
+    // Collapse consecutive identical values
+    const deduped = vals.filter((v, i) => i === 0 || v !== vals[i - 1]);
+    const display = deduped.map(v => Number(v).toLocaleString()).join(' → ');
+    return `<tr><td class="summary-label">${label}</td><td class="summary-value">${display}</td></tr>`;
+  }).filter(Boolean).join('');
+  // Final context = sum of last exchange's context-relevant token fields
+  const lastTu = (function () {
+    for (let i = exchanges.length - 1; i >= 0; i--) {
+      if (exchanges[i].token_usage) return exchanges[i].token_usage;
+    }
+    return null;
+  }());
+  let finalCtxRow = '';
+  if (lastTu) {
+    const FINAL_FIELDS = [
+      'system_prompt_tokens', 'tool_definitions_tokens',
+      'current_message_tokens', 'chat_history_tokens', 'assistant_response_tokens',
+    ];
+    const total = FINAL_FIELDS.reduce((sum, k) => sum + (lastTu[k] || 0), 0);
+    if (total > 0) {
+      const maxCtx = lastTu['max_context_tokens'];
+      const utilStr = (maxCtx > 0)
+        ? ` <span style="color:var(--text-muted)">(${(total / maxCtx * 100).toFixed(1)}%)</span>`
+        : '';
+      finalCtxRow = `<tr><td class="summary-label">Final Context</td><td class="summary-value">${Number(total).toLocaleString()}${utilStr}</td></tr>`;
+    }
+  }
+
+  // Total costs across all exchanges
+  let totalModelCost = null, totalCreditCost = null, totalCredits = null;
+  for (const ex of exchanges) {
+    const tu = ex.token_usage;
+    const mc = calcCost(tu, ex.model_id);
+    if (mc != null) totalModelCost = (totalModelCost || 0) + mc;
+    const cc = calcCreditCost(tu);
+    if (cc != null) totalCreditCost = (totalCreditCost || 0) + cc;
+    if (tu && tu.credits_consumed != null) totalCredits = (totalCredits || 0) + tu.credits_consumed;
+  }
+  const creditRate = (totalModelCost != null && totalModelCost !== 0 && totalCreditCost != null)
+    ? (totalCreditCost / totalModelCost).toFixed(2) : null;
+  const creditPriceHint = _creditPrice != null
+    ? `<br><span style="font-size:0.68rem;color:var(--text-muted);font-family:sans-serif">Set the credit price at ${_creditPrice} credit/usd, you can change the setting at price.js</span>`
+    : '';
+  const totalCostRows = [
+    totalModelCost != null ? `<tr><td class="summary-label">Total Cost (model)</td><td class="summary-value">${fmtCost(totalModelCost)}</td></tr>` : '',
+    totalCredits != null ? `<tr><td class="summary-label">Total Credit</td><td class="summary-value">${Number(totalCredits).toLocaleString()}</td></tr>` : '',
+    totalCreditCost != null ? `<tr><td class="summary-label">Total Cost (credit)</td><td class="summary-value">${fmtCost(totalCreditCost)}${creditRate != null ? ` <span style="color:var(--text-muted)">(About ${creditRate}x model price)</span>` : ''}${creditPriceHint}</td></tr>` : '',
+  ].join('');
+
+  const subAgentCredits = (_data != null && _data.sub_agent_credits_used != null)
+    ? `<tr><td class="summary-label">Accrued Sub-agent Credit</td><td class="summary-value">${Number(_data.sub_agent_credits_used).toLocaleString()}</td></tr>` : '';
+  const subAgentCost = (_data != null && _data.sub_agent_cost_usd != null)
+    ? `<tr><td class="summary-label">Accrued Sub-agent Used</td><td class="summary-value">${fmtCost(_data.sub_agent_cost_usd)}</td></tr>` : '';
+
+  if (!rows && !finalCtxRow && !totalCostRows && !subAgentCredits && !subAgentCost) return;
+  document.getElementById('summary').innerHTML =
+    `<table class="summary-table"><tbody>${rows}${finalCtxRow}${totalCostRows}${subAgentCredits}${subAgentCost}</tbody></table>`;
+}
+function renderAssistantOutput(ao, modelId) {
+  if (!ao) return '';
+  const thinking = ao.thinking
+    ? `<details><summary>Thinking</summary><pre>${escHtml(ao.thinking)}</pre></details>` : '';
+  return renderSubblock('asst', '🟩 Assistant Output <span style="font-weight:400;font-size:0.7em;color:var(--text-muted)">(Tokens are merged into the response)</span>',
+    `<div class="output-text">${escHtml(ao.output_text || '')}</div>${thinking}
+     <div class="meta">${escHtml(modelId || '')}</div>`);
+}
+function renderToolAsk(ids) {
+  if (!ids || !ids.length) return '';
+  const items = ids.map(id => {
+    const tu = getToolUse(id);
+    return `<li data-tool-id="${escHtml(id)}">${tu ? escHtml(tu.tool_name) : escHtml(id)} <span class="tool-id" data-tool-id="${escHtml(id)}">${escHtml(id)}</span></li>`;
+  }).join('');
+  return renderSubblock('ask', '🟪 Tool Asks <span style="font-weight:400;font-size:0.7em;color:var(--text-muted)">(Tokens are merged into the response)</span>',
+    `<ul class="tool-list">${items}</ul>`);
+}
+function renderExchangeCard(ex, i) {
+  const rawTs = ex.timestamp || (ex.human_input && ex.human_input.timestamp) || '';
+  const ts = rawTs ? formatTs(rawTs) : '';
+  const tu = ex.token_usage || null;
+  const modelId = ex.model_id || '';
+  return `
+<div class="exchange-card">
+  <div class="exchange-header">Exchange #${i + 1}${ts ? ' · ' + ts : ''}</div>
+  <div class="exchange-inner">
+    <div class="exchange-main">
+      ${renderHumanInput(ex.human_input, tu, modelId)}
+      ${renderToolResults(ex.tool_use_result_ids, tu)}
+      ${renderAssistantOutput(ex.assistant_output, modelId)}
+      ${renderToolAsk(ex.tool_use_ask_ids)}
+    </div>
+    ${renderTokenPanel(tu, modelId)}
+  </div>
+</div>`;
+}
+
+// Focus / dim logic: click a .tool-id span to highlight all related blocks
+(function () {
+  let activeId = null;
+
+  function clearFocus(timeline) {
+    activeId = null;
+    timeline.classList.remove('has-focus');
+    timeline.querySelectorAll(
+      '.focused, .has-item-focus, .has-match, .item-match'
+    ).forEach(function (el) {
+      el.classList.remove('focused', 'has-item-focus', 'has-match', 'item-match');
+    });
+  }
+
+  document.addEventListener('click', function (e) {
+    const timeline = document.getElementById('timeline');
+    // Clicking a .tool-id span (in exchange sub-blocks) or anywhere inside a .tool-card both trigger focus
+    const span     = e.target.closest('.tool-id[data-tool-id]');
+    const toolCard = e.target.closest('.tool-card[data-tool-id]');
+
+    if (!span && !toolCard) { clearFocus(timeline); return; }
+
+    const toolId = span ? span.dataset.toolId : toolCard.dataset.toolId;
+    // Toggle off only when clicking a .tool-id span (exchange sub-blocks).
+    // Clicking anywhere on a tool-card always re-focuses.
+    if (span && toolId === activeId) { clearFocus(timeline); return; }
+
+    clearFocus(timeline);
+    activeId = toolId;
+    timeline.classList.add('has-focus');
+
+    const esc = CSS.escape(toolId);
+
+    // Pass 1: mark every top-level card (exchange or tool) that references this id
+    timeline.querySelectorAll('[data-tool-id="' + esc + '"]').forEach(function (el) {
+      let card = el;
+      while (card && card.parentElement !== timeline) { card = card.parentElement; }
+      if (card) card.classList.add('focused');
+    });
+
+    // Pass 2: for every focused exchange card, apply intra-card item focus
+    // This runs regardless of whether the click came from a tool card or an exchange card
+    timeline.querySelectorAll('.exchange-card.focused').forEach(function (card) {
+      card.classList.add('has-item-focus');
+      card.querySelectorAll('[data-tool-id="' + esc + '"]').forEach(function (el) {
+        // Walk up inside the card to find the <li> or <details> item
+        let item = el;
+        while (item && item !== card) {
+          if (item.tagName === 'LI' || item.tagName === 'DETAILS') break;
+          item = item.parentElement;
+        }
+        if (item && item !== card) {
+          item.classList.add('item-match');
+          // Find its .subblock ancestor
+          let subblock = item.parentElement;
+          while (subblock && subblock !== card) {
+            if (subblock.classList.contains('subblock')) break;
+            subblock = subblock.parentElement;
+          }
+          if (subblock && subblock !== card) subblock.classList.add('has-match');
+        }
+      });
+    });
+  });
+}());
+
+function renderAll(data) {
+  _data = data;
+  renderSummaryTable(data.exchanges);
+  const container = document.getElementById('timeline');
+  let html = '';
+  data.exchanges.forEach((ex, i) => {
+    html += renderExchangeCard(ex, i);
+    if (ex.tool_use_ask_ids) {
+      ex.tool_use_ask_ids.forEach(id => { html += renderToolUseCard(id); });
+    }
+  });
+  container.innerHTML = html;
+}
+
+function showError(msg) {
+  document.getElementById('timeline').innerHTML =
+    '<p class="hint" style="color:#ef4444">' + escHtml(msg) + '</p>';
+}
+
+function loadViaScriptTag(jsPath) {
+  const script = document.createElement('script');
+  script.src = jsPath;
+  script.onload = function () {
+    if (window.__SESSION_DATA__) {
+      renderAll(window.__SESSION_DATA__);
+      delete window.__SESSION_DATA__;
+    } else {
+      showError('載入的 .js 檔沒有 window.__SESSION_DATA__：' + jsPath);
+    }
+  };
+  script.onerror = function () {
+    showError('找不到檔案：' + jsPath);
+  };
+  document.head.appendChild(script);
+}
+
+function buildNav(names) {
+  // Stem format: {YYYY-MM-DDTHH-MM-SS}-{uuid}-{count}
+  // datetime = 19 chars, sep, uuid = 36 chars, sep, count
+  function parseStem(name) {
+    return {
+      datetime: name.substring(0, 19),   // 2026-06-08T08-34-53
+      convId:   name.substring(20, 56),  // UUID (36 chars)
+      count:    parseInt(name.substring(57), 10) || 0,
+    };
+  }
+
+  function entryLabel(e) {
+    // 2026-06-08T08-34-53 -> "2026-06-08 08:34:53"
+    const dt = e.datetime.substring(0, 10) + ' ' +
+               e.datetime.substring(11).replace(/-/g, ':');
+    return dt + '  (' + e.count + ' ex)';
+  }
+
+  // --- Group by conversation_id ---
+  const groups = {};
+  const groupOrder = [];
+  names.forEach(function (name) {
+    const parsed = parseStem(name);
+    const cid = parsed.convId;
+    if (!groups[cid]) { groups[cid] = []; groupOrder.push(cid); }
+    groups[cid].push(Object.assign({ name }, parsed));
+  });
+
+  // Sort each group: newest datetime first
+  Object.keys(groups).forEach(function (cid) {
+    groups[cid].sort(function (a, b) {
+      return b.datetime.localeCompare(a.datetime);
+    });
+  });
+
+  // Sort groups: newest datetime first, then highest count as tiebreaker
+  groupOrder.sort(function (a, b) {
+    const da = groups[a][0].datetime, db = groups[b][0].datetime;
+    if (da !== db) return db.localeCompare(da);
+    return groups[b][0].count - groups[a][0].count;
+  });
+
+  // --- Parse current URL selection ---
+  const current = window.location.search.startsWith('?/')
+    ? decodeURIComponent(window.location.search.slice(2)) : '';
+  const currentConvId = current ? parseStem(current).convId : '';
+
+  const convSel = document.getElementById('conv-select');
+  const sessSel = document.getElementById('session-select');
+
+  // Populate conversation select
+  groupOrder.forEach(function (cid) {
+    const opt = document.createElement('option');
+    opt.value = cid;
+    opt.textContent = cid + '  (' + groups[cid].length + ')';
+    if (cid === currentConvId) opt.selected = true;
+    convSel.appendChild(opt);
+  });
+
+  function populateSessions(cid) {
+    while (sessSel.options.length > 1) sessSel.remove(1);
+    if (!cid || !groups[cid]) { sessSel.disabled = true; return; }
+    sessSel.disabled = false;
+    groups[cid].forEach(function (entry) {
+      const opt = document.createElement('option');
+      opt.value = entry.name;
+      opt.textContent = entryLabel(entry);
+      if (entry.name === current) opt.selected = true;
+      sessSel.appendChild(opt);
+    });
+  }
+
+  // Pre-fill sessions if there's already a selected conversation
+  populateSessions(currentConvId);
+
+  convSel.addEventListener('change', function () {
+    const cid = convSel.value;
+    populateSessions(cid);
+    // Auto-navigate to the newest session of the chosen conversation
+    if (cid && sessSel.options.length > 1) {
+      sessSel.selectedIndex = 1;
+      window.location.search = '?/' + encodeURIComponent(sessSel.options[1].value);
+    }
+  });
+
+  sessSel.addEventListener('change', function () {
+    if (sessSel.value) window.location.search = '?/' + encodeURIComponent(sessSel.value);
+  });
+
+  document.getElementById('nav').style.display = '';
+}
+
+document.addEventListener('DOMContentLoaded', function () {
+  // Load index.js to populate the session dropdown
+  const indexScript = document.createElement('script');
+  indexScript.src = 'index.js';
+  indexScript.onload = function () {
+    if (Array.isArray(window.__SESSION_INDEX__)) {
+      buildNav(window.__SESSION_INDEX__);
+      delete window.__SESSION_INDEX__;
+    }
+  };
+  document.head.appendChild(indexScript);
+
+  // Load price.js for cost calculation (optional, silently skip if missing)
+  const priceScript = document.createElement('script');
+  priceScript.src = 'price.js';
+  priceScript.onload = function () {
+    if (window.__PRICE_DATA__ && typeof window.__PRICE_DATA__ === 'object') {
+      _priceData = window.__PRICE_DATA__;
+      delete window.__PRICE_DATA__;
+    }
+    if (window.__PRICE_CREDIT__ != null) {
+      _creditPrice = window.__PRICE_CREDIT__;
+      delete window.__PRICE_CREDIT__;
+    }
+    // Re-render if session data was already loaded before price.js finished
+    if (_data) renderAll(_data);
+  };
+  document.head.appendChild(priceScript);
+
+  // Load the session specified in the URL
+  const search = window.location.search;
+  if (!search.startsWith('?/')) {
+    document.getElementById('timeline').innerHTML =
+      '<p class="hint">請從上方下拉選單選擇 session，或在網址後加上 <span class="path">?/檔名</span>。</p>';
+    return;
+  }
+  const name = decodeURIComponent(search.slice(2));
+  loadViaScriptTag('exchange_logs/' + name + '.js');
+});
+</script>
+</body>
+</html>
